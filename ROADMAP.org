@@ -2,6 +2,7 @@
 #+SUBTITLE: Provisional priorities after v0.1
 #+AUTHOR: Juan Gonzalez × Cass
 #+STARTUP: overview
+#+OPTIONS: toc:nil
 
 * Purpose
 This is a short, reviewable queue, not a release promise. The priority is to
@@ -9,22 +10,91 @@ make the v0.1 behavior dependable and its contracts testable before adding
 more combinators. GitHub issues are the actionable tickets; update this page
 when priorities change or work lands.
 
-* Active work
-- [[https://github.com/JuanG970/Advices/pull/3][PR #3]] — preserve advice dispatch for exact-match and zero-argument
-definitions; includes regression coverage.
-- [[https://github.com/JuanG970/Advices/issues/4][Issue #4]] — secret-safe PR checks and trusted-branch Wolfram testing.
-  No hosted Wolfram run is implied or authorized by this roadmap.
+* State at the last review (2026-12-12)
+- =develop= is green locally: =wolframscript -script scripts/run-tests.wls=
+  reports 17 of 17 tests passing on Wolfram Engine 14.3, and =make check=
+  finds the tangled =.wl= / =.wlt= in sync with the =.org= sources.
+- Issue #6 (AdviceCount target identity) landed on 2026-10-10 in =95c6241=.
+  The "next work" section below still listed it, so this page was stale.
+- =v0.1= and =develop= have diverged: three commits exist only on =v0.1=
+  (the =cloud-env/= record and the Woxi compatibility harness), four only on
+  =develop= (the roadmap, the AdviceCount fix). Neither branch is a superset.
+- No =.github/workflows/= exists on either branch, so no PR runs any check.
 
-* Next correctness and contract work
-1. [[https://github.com/JuanG970/Advices/issues/6][Issue #6: AdviceCount target identity]]. Decide and test whether the target
-   is held, consistent with the symbol-identity API and =AdviceList=.
-2. [[https://github.com/JuanG970/Advices/issues/7][Issue #7: equal-priority ordering]]. Lock down the documented registration-
-   order tie-break with a regression test.
+* Candidate work, in priority order
+** P0 — Land the dispatcher fix for exact-match and zero-argument definitions
+   *Problem.* =AdviceAdd= wraps the generic definition, so a target with a
+   specific rule is not advised. Measured on =develop= with the current
+   =Advices.wl=, advising =f= after defining =f[x_]:==, =f[]:=, and =f[3]:==:
+   =f[2]= fires the advice, but =f[]= and =f[3]= do not, and =AdviceCount[f]=
+   still reports 1. This is the gap [[https://github.com/JuanG970/Advices/pull/3][PR #3]] was written to close.
+   *Why now.* PR #3 has been open since 2026-09-29 and no longer merges:
+   =git merge-tree origin/develop origin/fix/dispatcher-specific-downvalues=
+   reports content conflicts in =Advices.wlt= and =Tests.org= (the
+   =Advices.wl= and =Implementation.org= hunks auto-merge). Its branch carries
+   24 tests against the 17 on =develop=, so the regressions are worth keeping.
+   *Scope.* Rebase the branch on =develop=; resolve the two conflicts in favour
+   of the newer =Advices.wlt=/=Tests.org= text; keep =Design.org='s
+   registration-time DownValue snapshot limitation. No new combinators.
+   *Acceptance.* =make check= green with 24+ tests; a probe over zero-argument,
+   exact-match, and generic rules shows the advice firing for all three;
+   generated files in sync; one PR, no unrelated refactors.
 
-These should stay small, separate PRs. For Wolfram code and tests, edit
-=Implementation.org= and =Tests.org=, tangle generated files, and use
-=make check=. Report exactly which checks ran; a blocked runtime test is not a
-pass.
+** P1 — Reconcile =v0.1= and =develop= before more work lands
+   *Problem.* The default branch lacks =ROADMAP.org= and the AdviceCount fix;
+   the integration branch lacks =cloud-env/= and the Woxi harness. Anyone who
+   clones the default branch gets neither the roadmap nor the recorded
+   environment notes.
+   *Evidence.* =git log --oneline origin/develop..origin/v0.1= lists three
+   commits; the reverse lists four; =git ls-tree -r origin/develop | grep
+   cloud-env= is empty.
+   *Scope.* Pick the integration branch, merge =develop= into =v0.1= (fast
+   path: no code change on =v0.1= other than =cloud-env/=), and record the
+   one-line flow in =README.org=. Do not squash the =cloud-env= history.
+   *Acceptance.* Both branches contain =ROADMAP.org=, =cloud-env/=, and the
+   AdviceCount fix; no commit is dropped; =make check= green on =v0.1= after
+   the merge.
+
+** P2 — Add the license-free PR gate
+   *Problem.* No PR runs anything today. The full gate costs a licensed
+   kernel, but the half that matters most does not: tangling is pure Emacs.
+   *Evidence.* =emacs --batch --load scripts/emacs-tangle.el= works headless
+   (Emacs 29.3), and =make tangle= plus =git diff --exit-code Advices.wl
+   Advices.wlt= needs no Wolfram entitlement. Note that =make check='s own
+   sync guard tests =[ -d .git ]=, so it silently skips in a linked worktree
+   and proves nothing there; the workflow should compare with git directly.
+   Issue #4 already sets the secret policy: no entitlement reaches
+   =pull_request= code.
+   *Scope.* One workflow on =pull_request= with =contents: read= and no
+   secrets: run =make tangle=, then fail if the generated files differ from
+   the commit. Runtime tests stay manual/trusted-branch only.
+   *Acceptance.* A PR that edits =.org= without re-tangling fails; a clean PR
+   passes; forks get the same check with no secret exposure; workflow validates
+   under =actionlint=.
+
+** P3 — Lock the equal-priority tie-break (=Design.org= line 53)
+   *Problem.* Design promises "ties broken by registration order", but the
+   test named for priority ordering registers three advices at 10, 20, and 5,
+   so no test exercises two advices at the same priority.
+   *Scope.* One =VerificationTest= in =Tests.org= that adds two or three
+   =Before= advices at the same explicit priority in a known order and asserts
+   the observed call order; cleanup-safe target; no implementation change
+   unless execution disproves the documented contract.
+   *Acceptance.* The new test fails if registration order is reversed and
+   passes on =develop=; =make check= green; generated files in sync.
+   Note: this is the existing [[https://github.com/JuanG970/Advices/issues/7][issue #7]] and stays a separate PR.
+
+** P4 — State the held-target contract in the public docs
+   *Problem.* =AdviceList= and =AdviceCount= hold their target so an OwnValue
+   cannot redirect a registry lookup, but =README.org= never says so; the
+   contract currently lives only in a usage string and one test.
+   *Evidence.* =grep -ni "hold\|unevaluat" README.org= returns nothing, while
+   =Implementation.org= carries the HoldFirst definitions and
+   =Tests.org= has =AdviceCount-Holds-Target-With-OwnValue=.
+   *Scope.* Two or three lines in the =README.org= API section, plus a sentence
+   in =Design.org= next to the registry keying note. No behavior change.
+   *Acceptance.* A reader can tell which APIs take the symbol unevaluated and
+   why; wording matches the usage strings; no code or test edits.
 
 * Deferred feature work
 The existing v0.2+ deferrals remain deferred until a concrete use case and
@@ -33,12 +103,16 @@ contract are agreed:
 - Bulk removal by combinator and per-symbol advice-count limits.
 - Paclet-site publication.
 
-Revisit these only after the correctness items above, not as automatic release
+Revisit these only after the candidates above, not as automatic release
 commitments.
 
 * Completion bar before expanding scope
-- Dispatcher behavior for supported definition shapes is covered by tests.
-- Public API target-identity and ordering contracts match their tests.
+- Dispatcher behavior for supported definition shapes is covered by tests
+  (P0), including zero-argument and exact-match rules.
+- Ordering contracts match their tests, including the equal-priority tie-break
+  (P3).
 - =make check= passes with generated files synchronized.
-- PR checks do not expose Wolfram entitlement data to PR code; any hosted
-  kernel run requires its own explicit authorization.
+- Every PR runs at least the license-free tangle check (P2), and PR checks do
+  not expose Wolfram entitlement data to PR code; any hosted kernel run
+  requires its own explicit authorization.
+- One branch holds the roadmap, the environment record, and the fixes (P1).
